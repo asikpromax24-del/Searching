@@ -30,8 +30,15 @@ async def process_message_for_indexing(message: Message, db: Database):
         file_name = file_obj.file_name or f"animation_{file_obj.file_unique_id}.mp4"
         mime_type = file_obj.mime_type
         file_size = file_obj.file_size or 0
+    elif message.photo:
+        # Highest resolution photo
+        file_obj = message.photo[-1]
+        file_name = f"photo_{file_obj.file_unique_id}.jpg"
+        mime_type = "image/jpeg"
+        file_size = file_obj.file_size or 0
 
     if file_obj:
+        date_val = message.date.timestamp() if hasattr(message.date, "timestamp") else int(message.date)
         await db.add_file(
             file_unique_id=file_obj.file_unique_id,
             file_id=file_obj.file_id,
@@ -40,6 +47,6 @@ async def process_message_for_indexing(message: Message, db: Database):
             mime_type=mime_type or "application/octet-stream",
             chat_id=message.chat.id,
             message_id=message.message_id,
-            date_added=message.date
+            date_added=int(date_val)
         )
         logger.info(f"Indexed file: {file_name} ({file_obj.file_unique_id})")

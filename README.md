@@ -1,25 +1,26 @@
-# Telegram Searching Bot
+# Professional Telegram Searching Bot (Pro Edition)
 
-A production-ready Telegram Searching Bot built with Python (`aiogram v3`), SQLite `FTS5`, and structured modular architecture.
+A fully-featured, ultra-fast, professional Telegram Searching Bot built with Python (`aiogram v3`), SQLite `FTS5` (Full Text Search), Pagination, Inline Query support (`@botname`), Force Subscriptions, User Analytics, and Broadcast capabilities.
 
-## Core Features
+## 🚀 Pro Features
 
-1. **Indexing & Storage:**
-   - Automatically indexes messages, files, documents, captions, and links from authorized chats/channels/groups.
-   - Robust SQLite metadata storage with FTS5 Full-Text Search.
-   - Deduplication by `(chat_id, message_id)` and soft-delete/edit handling.
+1. **Advanced Indexing & FTS5 Storage:**
+   - Automatically indexes documents, videos, audio, animations, and photos from allowed chats, groups, or channels.
+   - Powered by SQLite `FTS5` Virtual Tables for lightning-fast keyword matching and fuzzy search.
+   - Built-in user analytics and tracking.
 
-2. **Search & UX:**
-   - Private commands: `/start`, `/search <query>`, `/stats`, `/help`.
-   - Inline queries (`@botname query`) for instant results anywhere.
-   - Advanced filters: exact phrases (`"..."`), word exclusions (`-word`), and type filters (`type:document`).
-   - Paginated results with inline buttons and deep links to source messages.
+2. **Rich Search & UX:**
+   - Inline Search Mode: Type `@botname <query>` in any chat to instantly share files.
+   - Advanced filters like `type:video`, `type:audio`, `type:document`.
+   - Dynamic Pagination (Next/Prev buttons) for large result sets.
+   - Force Subscription support (`FORCE_SUB_CHANNEL`) to grow your community.
 
-3. **Access Control & Ops:**
-   - Role-based configuration via `.env`.
-   - Structured logging and asynchronous execution.
+3. **Admin & Ops:**
+   - `/stats`: View total indexed files, total active users, and storage footprint in MB.
+   - `/broadcast`: Send formatted markdown announcements to all bot users.
+   - Role-based security via `.env` (`ADMIN_IDS`, `ALLOWED_CHATS`).
 
-## Setup Instructions
+## Setup & Deployment
 
 1. **Clone & Install Dependencies:**
    ```bash
@@ -39,12 +40,10 @@ A production-ready Telegram Searching Bot built with Python (`aiogram v3`), SQLi
    ADMIN_IDS=123456789
    ALLOWED_CHATS=-1001234567890
    DB_PATH=searching.db
+   FORCE_SUB_CHANNEL=@your_channel_username
    ```
 
 3. **Run the Bot:**
    ```bash
    python bot.py
    ```
-
-## Deployment (Docker / Render)
-- Create a Dockerfile or deploy directly to Render as a Background Worker using `python bot.py`.
