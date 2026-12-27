@@ -1,61 +1,45 @@
+import logging
 from aiogram.types import Message
-from db import db
-from config import config
+from db import Database
 
-async def index_message(message: Message):
-    if config.ALLOWED_CHATS and message.chat.id not in config.ALLOWED_CHATS:
-        if message.chat.type == "private":
-            pass
-        else:
-            return
+logger = logging.getLogger(__name__)
 
-    chat_id = message.chat.id
-    message_id = message.message_id
-    user = message.from_user
-    user_id = user.id if user else 0
-    username = user.username if user else ""
-    full_name = f"{user.first_name or ''} {user.last_name or ''}".strip() if user else ""
-    date = int(message.date.timestamp()) if message.date else 0
-
-    text = message.text or message.caption or ""
-    media_type = "text"
-    file_id = None
+async def process_message_for_indexing(message: Message, db: Database):
+    file_obj = None
+    mime_type = None
     file_name = None
+    file_size = 0
 
     if message.document:
-        media_type = "document"
-        file_id = message.document.file_id
-        file_name = message.document.file_name
-    elif message.photo:
-        media_type = "photo"
-        file_id = message.photo[-1].file_id
+        file_obj = message.document
+        file_name = file_obj.file_name or "unknown_document"
+        mime_type = file_obj.mime_type
+        file_size = file_obj.file_size or 0
     elif message.video:
-        media_type = "video"
-        file_id = message.video.file_id
-        file_name = message.video.file_name
+        file_obj = message.video
+        file_name = file_obj.file_name or f"video_{file_obj.file_unique_id}.mp4"
+        mime_type = file_obj.mime_type
+        file_size = file_obj.file_size or 0
     elif message.audio:
-        media_type = "audio"
-        file_id = message.audio.file_id
-        file_name = message.audio.file_name
-    elif message.voice:
-        media_type = "voice"
-        file_id = message.voice.file_id
+        file_obj = message.audio
+        file_name = file_obj.file_name or f"audio_{file_obj.file_unique_id}.mp3"
+        mime_type = file_obj.mime_type
+        file_size = file_obj.file_size or 0
     elif message.animation:
-        media_type = "animation"
-        file_id = message.animation.file_id
+        file_obj = message.animation
+        file_name = file_obj.file_name or f"animation_{file_obj.file_unique_id}.mp4"
+        mime_type = file_obj.mime_type
+        file_size = file_obj.file_size or 0
 
-    if not text and media_type == "text":
-        return
-
-    await db.upsert_message({
-        "chat_id": chat_id,
-        "message_id": message_id,
-        "user_id": user_id,
-        "username": username,
-        "full_name": full_name,
-        "text": text,
-        "media_type": media_type,
-        "file_id": file_id,
-        "file_name": file_name,
-        "date": date
-    })
+    if file_obj:
+        await db.add_file(
+            file_unique_id=file_obj.file_unique_id,
+            file_id=file_obj.file_id,
+            file_name=file_name,
+            file_size=file_size,
+            mime_type=mime_type or "application/octet-stream",
+            chat_id=message.chat.id,
+            message_id=message.message_id,
+            date_added=message.date
+        )
+        logger.info(f"Indexed file: {file_name} ({file_obj.file_unique_id})")

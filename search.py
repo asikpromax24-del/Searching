@@ -1,10 +1,21 @@
-import aiosqlite
-from config import DB_PATH
+import difflib
+from db import Database
 
-async def search_files(query:-str, limit:int=10):
-    async with aiosqlite.connect(DB_PATH) as db:
-        async with db.execute(
-            "SELECT file_id, file_name, file_size, mime_type FROM files WHERE file_name LIKE ? LIMIT ?",
-            (f"%{query}%", limit)
-        ) as cursor:
-            return await cursor.fetchall()
+class SearchEngine:
+    def __init__(self, db: Database):
+        self.db = db
+
+    async def search(self, query: str, limit: int = 20):
+        if not query or not query.strip():
+            return []
+        
+        cleaned_query = query.strip()
+        results = await self.db.search_files(query=cleaned_query, limit=limit)
+        
+        if not results:
+            # Fallback to broader token-based or fuzzy if needed
+            tokens = cleaned_query.split()
+            if tokens:
+                results = await self.db.search_files(query=tokens[0], limit=limit)
+
+        return results

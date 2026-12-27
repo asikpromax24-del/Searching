@@ -1,151 +1,99 @@
+import asyncio
 import logging
 import sys
-import asyncio
-from aiogram import Bot, Dispatcher, F, types
+from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, Message, CallbackQuery, InlineQuery, InlineQueryResultArticle, InputTextMessageContent
-from config import config
-from db import db
-from indexer import index_message
-from search import search_engine
+from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
+
+from config import BOT_TOKEN, ADMIN_IDS, ALLOWED_CHATS, DB_PATH
+from db import Database
+from indexer import process_message_for_indexing
+from search import SearchEngine
 
 logging.basicConfig(level=logging.INFO, stream=sys.stdout)
 logger = logging.getLogger(__name__)
 
-if not config.BOT_TOKEN:
-    logger.error("BOT_TOKEN is missing in environment variables!")
-    sys.exit(1)
+db = Database(DB_PATH)
+search_engine = SearchEngine(db)
 
-bot = Bot(token=config.BOT_TOKEN)
-dp = Dispatcher()
-
-@dp.message(Command("start"))
-async def cmd_start(message: Message):
-    bot_user = await bot.get_me()
+async def start_handler(message: Message):
     await message.answer(
-        "👋 Welcome to the Telegram Searching Bot!\n\n"
-        "I can index messages and documents from authorized chats and let you search them instantly.\n\n"
-        "Commands:\n"
-        "/search <query> - Search indexed messages\n"
-        "/type <doc|link|text> - Filter search by media type\n"
-        "/stats - Show bot statistics\n"
-        "/help - Show help instructions\n\n"
-        f"You can also use inline mode: type `@{bot_user.username} <query>` in any chat!"
+        "👋 Welcome to the Search Bot!\n\n"
+        "Send me any keyword to search indexed files, or forward files to me to index them."
     )
 
-@dp.message(Command("help"))
-async def cmd_help(message: Message):
-    await message.answer(
-        "📖 **Search Help & Syntax:**\n\n"
-        "• Standard search: `/search python tutorial`\n"
-        "• Exact phrase: `/search \"machine learning\"`\n"
-        "• Exclude words: `/search python -django`\n"
-        "• Media type filter: `/search type:document pdf`\n"
-        "• Inline query: `@botname query`"
-    )
+async def search_handler(message: Message):
+    if ALLOWED_CHATS and message.chat.id not in ALLOWED_CHATS:
+        if message.from_user.id not in ADMIN_IDS:
+            return
 
-@dp.message(Command("stats"))
-async def cmd_stats(message: Message):
-    stats = await db.get_stats()
-    await message.answer(
-        f"📊 **Bot Statistics:**\n\n"
-        f"• Indexed Messages: {stats['messages']}\n"
-        f"• Monitored Chats: {stats['chats']}\n"
-        f"• Files/Media Stored: {stats['files']}"
-    )
+    query = message.text
+    if message.text.startswith("/search"):
+        query = message.text[len("/search"):].strip()
 
-@dp.message(Command("search"))
-async def cmd_search(message: Message):
-    args = message.text.split(maxsplit=1)
-    if len(args) < 2:
+    if not query:
         await message.answer("Please provide a search query. Example: `/search python`", parse_mode="Markdown")
         return
-    query = args[1]
-    results = await search_engine.search(query, limit=5, offset=0)
+
+    results = await search_engine.search(query, limit=10)
     if not results:
-        await message.answer("❌ No results found.")
+        await message.answer("❌ No files found matching your query.")
         return
-    text, markup = format_search_results(query, results, 0)
-    await message.answer(text, reply_markup=markup, parse_mode="Markdown", disable_web_page_preview=True)
 
-@dp.callback_query(F.data.startswith("page:"))
-async def callback_pagination(callback: CallbackQuery):
-    _, query, offset_str = callback.data.split(":")
-    offset = int(offset_str)
-    results = await search_engine.search(query, limit=5, offset=offset)
-    if not results:
-        await callback.answer("No more results.", show_alert=True)
-        return
-    text, markup = format_search_results(query, results, offset)
-    await callback.message.edit_text(text, reply_markup=markup, parse_mode="Markdown", disable_web_page_preview=True)
-    await callback.answer()
-
-def format_search_results(query: str, results: list, offset: int):
-    text_out = f"🔍 **Search Results for:** `{query}`\n\n"
-    for i, res in enumerate(results, start=offset + 1):
-        snippet = (res.get("text") or res.get("file_name") or "No text")[:150]
-        chat_id = res.get("chat_id")
-        msg_id = res.get("message_id")
-        media_type = res.get("media_type", "text")
-        
-        link_str = ""
-        if str(chat_id).startswith("-100"):
-            clean_chat_id = str(chat_id)[4:]
-            link_str = f"[Jump to Message](https://t.me/c/{clean_chat_id}/{msg_id})"
-        
-        text_out += f"{i}. **[{media_type.upper()}]** {snippet}\n"
-        if link_str:
-            text_out += f"   🔗 {link_str}\n"
-        text_out += "\n"
-
-    buttons = []
-    if offset > 0:
-        buttons.append(InlineKeyboardButton(text="⬅️ Prev", callback_data=f"page:{query}:{max(0, offset - 5)}"))
-    if len(results) == 5:
-        buttons.append(InlineKeyboardButton(text="Next ➡️", callback_data=f"page:{query}:{offset + 5}"))
+    text = f"🔍 Search results for *{query}*:\n\n"
+    keyboard_buttons = []
     
-    markup = InlineKeyboardMarkup(inline_keyboard=[buttons]) if buttons else None
-    return text_out, markup
-
-@dp.inline_query()
-async def inline_search(inline_query: InlineQuery):
-    query = inline_query.query.strip()
-    if not query:
-        await inline_query.answer([], cache_time=1)
-        return
-    results = await search_engine.search(query, limit=10, offset=0)
-    articles = []
-    for res in results:
-        snippet = (res.get("text") or res.get("file_name") or "No text")
-        chat_id = res.get("chat_id")
-        msg_id = res.get("message_id")
-        link = f"https://t.me/c/{str(chat_id)[4:]}/{msg_id}" if str(chat_id).startswith("-100") else "https://t.me/"
-        articles.append(
-            InlineQueryResultArticle(
-                id=str(res["id"]),
-                title=f"[{res.get('media_type', 'text').upper()}] {snippet[:50]}...",
-                description=snippet[:100],
-                input_message_content=InputTextMessageContent(message_text=f"🔍 **Search Result:**\n\n{snippet}\n\n🔗 {link}", parse_mode="Markdown")
+    for idx, file in enumerate(results, 1):
+        size_mb = round(file["file_size"] / (1024 * 1024), 2) if file["file_size"] else 0
+        text += f"{idx}. {file['file_name']} (`{size_mb} MB`)\n"
+        keyboard_buttons.append([
+            InlineKeyboardButton(
+                text=f"📥 {file['file_name'][:35]}",
+                callback_data=f"get_{file['file_unique_id']}"
             )
-        )
-    await inline_query.answer(articles, cache_time=5)
+        ])
 
-@dp.message(F.chat.type.in_(["group", "supergroup", "channel"]))
-async def handle_group_messages(message: Message):
-    await index_message(message)
+    keyboard = InlineKeyboardMarkup(inline_keyboard=keyboard_buttons)
+    await message.answer(text, reply_markup=keyboard, parse_mode="Markdown")
 
-@dp.edited_message()
-async def handle_edited_messages(message: Message):
-    await index_message(message)
+async def callback_file_handler(callback: CallbackQuery):
+    data = callback.data
+    if data.startswith("get_"):
+        file_unique_id = data[len("get_"):]
+        file_record = await db.get_file_by_id(file_unique_id)
+        if file_record:
+            await callback.message.answer_document(
+                document=file_record["file_id"],
+                caption=f"📂 {file_record['file_name']}"
+            )
+            await callback.answer("File sent successfully!")
+        else:
+            await callback.answer("File not found in database.", show_alert=True)
 
-@dp.message(F.delete_chat_photo | F.left_chat_member)
-async def handle_deleted_messages(message: Message):
-    await db.soft_delete_message(message.chat.id, message.message_id)
+async def all_messages_handler(message: Message):
+    # Index documents/media if sent to allowed chats or by admin
+    if ALLOWED_CHATS and message.chat.id not in ALLOWED_CHATS:
+        if message.from_user.id not in ADMIN_IDS:
+            return
+    await process_message_for_indexing(message, db)
 
 async def main():
-    await db.init_db()
-    logger.info("Database initialized successfully.")
-    logger.info("Starting Telegram Searching Bot...")
+    if not BOT_TOKEN:
+        logger.error("BOT_TOKEN is not set in environment variables!")
+        sys.exit(1)
+
+    await db.init()
+    
+    bot = Bot(token=BOT_TOKEN)
+    dp = Dispatcher()
+
+    dp.message.register(start_handler, Command("start"))
+    dp.message.register(search_handler, Command("search"))
+    dp.callback_query.register(callback_file_handler, F.data.startswith("get_"))
+    dp.message.register(all_messages_handler, F.document | F.video | F.audio | F.animation)
+    dp.message.register(search_handler, F.text & ~F.text.startswith("/"))
+
+    logger.info("Starting bot polling...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":

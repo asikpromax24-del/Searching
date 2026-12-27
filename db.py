@@ -1,113 +1,55 @@
-import sqlite3
-import asyncio
-from typing import List, Dict, Any, Optional
-from config import config
+import aiosqlite
+import logging
+
+logger = logging.getLogger(__name__)
 
 class Database:
-    def __init__(self, db_path: str = config.DB_PATH):
+    def __init__(self, db_path: str):
         self.db_path = db_path
 
-    def get_connection(self):
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        return conn
+    async def init(self):
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS files (
+                    file_unique_id TEXT PRIMARY KEY,
+                    file_id TEXT NOT NULL,
+                    file_name TEXT NOT NULL,
+                    file_size INTEGER,
+                    mime_type TEXT,
+                    chat_id INTEGER,
+                    message_id INTEGER,
+                    date_added INTEGER
+                )
+            """)
+            await db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_file_name ON files(file_name)
+            """)
+            await db.commit()
 
-    async def init_db(self):
-        def _init():
-            with self.get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute("""
-                    CREATE TABLE IF NOT EXISTS messages (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        chat_id INTEGER,
-                        message_id INTEGER,
-                        user_id INTEGER,
-                        username TEXT,
-                        full_name TEXT,
-                        text TEXT,
-                        media_type TEXT,
-                        file_id TEXT,
-                        file_name TEXT,
-                        date INTEGER,
-                        is_deleted INTEGER DEFAULT 0,
-                        UNIQUE(chat_id, message_id)
-                    )
-                """)
-                cursor.execute("""
-                    CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-                        text,
-                        file_name,
-                        content='messages',
-                        content_rowid='id'
-                    )
-                """)
-                cursor.execute("""
-                    CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-                        INSERT INTO messages_fts(rowid, text, file_name) VALUES (new.id, new.text, new.file_name);
-                    END;
-                """)
-                cursor.execute("""
-                    CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
-                        INSERT INTO messages_fts(messages_fts, rowid, text, file_name) VALUES('delete', old.id, old.text, old.file_name);
-                    END;
-                """)
-                cursor.execute("""
-                    CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN
-                        INSERT INTO messages_fts(messages_fts, rowid, text, file_name) VALUES('delete', old.id, old.text, old.file_name);
-                        INSERT INTO messages_fts(rowid, text, file_name) VALUES (new.id, new.text, new.file_name);
-                    END;
-                """)
-                conn.commit()
-        await asyncio.to_thread(_init)
+    async def add_file(self, file_unique_id: str, file_id: str, file_name: str, file_size: int, mime_type: str, chat_id: int, message_id: int, date_added: int):
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute("""
+                INSERT OR REPLACE INTO files 
+                (file_unique_id, file_id, file_name, file_size, mime_type, chat_id, message_id, date_added)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (file_unique_id, file_id, file_name, file_size, mime_type, chat_id, message_id, date_added))
+            await db.commit()
 
-    async def upsert_message(self, data: Dict[str, Any]):
-        def _upsert():
-            with self.get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute("""
-                    INSERT INTO messages (chat_id, message_id, user_id, username, full_name, text, media_type, file_id, file_name, date, is_deleted)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-                    ON CONFLICT(chat_id, message_id) DO UPDATE SET
-                        text=excluded.text,
-                        media_type=excluded.media_type,
-                        file_id=excluded.file_id,
-                        file_name=excluded.file_name,
-                        date=excluded.date,
-                        is_deleted=0
-                """, (
-                    data.get("chat_id"),
-                    data.get("message_id"),
-                    data.get("user_id"),
-                    data.get("username"),
-                    data.get("full_name"),
-                    data.get("text"),
-                    data.get("media_type"),
-                    data.get("file_id"),
-                    data.get("file_name"),
-                    data.get("date")
-                ))
-                conn.commit()
-        await asyncio.to_thread(_upsert)
+    async def search_files(self, query: and_query := None, limit: int = 20):
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute("""
+                SELECT * FROM files 
+                WHERE file_name LIKE ? 
+                ORDER BY date_added DESC 
+                LIMIT ?
+            """, (f"%{query}%", limit))
+            rows = await cursor.fetchall()
+            return [dict(row) for row in rows]
 
-    async def soft_delete_message(self, chat_id: int, message_id: int):
-        def _delete():
-            with self.get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute("UPDATE messages SET is_deleted = 1 WHERE chat_id = ? AND message_id = ?", (chat_id, message_id))
-                conn.commit()
-        await asyncio.to_thread(_delete)
-
-    async def get_stats(self) -> Dict[str, int]:
-        def _stats():
-            with self.get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute("SELECT COUNT(*) FROM messages WHERE is_deleted = 0")
-                total_msgs = cursor.fetchone()[0]
-                cursor.execute("SELECT COUNT(DISTINCT chat_id) FROM messages WHERE is_deleted = 0")
-                total_chats = cursor.fetchone()[0]
-                cursor.execute("SELECT COUNT(*) FROM messages WHERE media_type != 'text' AND is_deleted = 0")
-                total_files = cursor.fetchone()[0]
-                return {"messages": total_msgs, "chats": total_chats, "files": total_files}
-        return await asyncio.to_thread(_stats)
-
-db = Database()
+    async def get_file_by_id(self, file_unique_id: str):
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute("SELECT * FROM files WHERE file_unique_id = ?", (file_unique_id,))
+            row = await cursor.fetchone()
+            return dict(row) if row else None
