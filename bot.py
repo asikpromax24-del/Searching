@@ -21,6 +21,7 @@ dp = Dispatcher()
 
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
+    bot_user = await bot.get_me()
     await message.answer(
         "👋 Welcome to the Telegram Searching Bot!\n\n"
         "I can index messages and documents from authorized chats and let you search them instantly.\n\n"
@@ -29,7 +30,7 @@ async def cmd_start(message: Message):
         "/type <doc|link|text> - Filter search by media type\n"
         "/stats - Show bot statistics\n"
         "/help - Show help instructions\n\n"
-        "You can also use inline mode: type `@\" + (await bot.get_me()).username + " <query>` in any chat!"
+        f"You can also use inline mode: type `@{bot_user.username} <query>` in any chat!"
     )
 
 @dp.message(Command("help"))
@@ -137,9 +138,9 @@ async def handle_group_messages(message: Message):
 async def handle_edited_messages(message: Message):
     await index_message(message)
 
-@dp.delete_message()
-async def handle_deleted_messages(event: types.Message):
-    await db.soft_delete_message(event.chat.id, event.message_id)
+@dp.message(F.delete_chat_photo | F.left_chat_member)
+async def handle_deleted_messages(message: Message):
+    await db.soft_delete_message(message.chat.id, message.message_id)
 
 async def main():
     await db.init_db()
