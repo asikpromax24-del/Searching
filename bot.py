@@ -37,15 +37,22 @@ async def check_force_sub(bot: Bot, user_id: int) -> bool:
         return True
     try:
         chat_member = await bot.get_chat_member(chat_id=FORCE_SUB_CHANNEL, user_id=user_id)
-        if chat_member.status in ["left", "kicked"]:
+        if chat_member.status in ["left", "kicked", "restricted"]:
             return False
         return True
     except Exception as e:
-        logger.error(f"Error checking force sub: {e}")
-        return True
+        logger.error(f"Error checking force sub for channel {FORCE_SUB_CHANNEL}: {e}")
+        return False
 
 async def get_force_sub_keyboard():
-    channel_link = f"https://t.me/{FORCE_SUB_CHANNEL.replace('@', '')}" if not FORCE_SUB_CHANNEL.startswith("-100") else "https://t.me/"
+    channel = FORCE_SUB_CHANNEL.strip()
+    if channel.startswith("-100"):
+        channel_link = f"https://t.me/c/{abs(int(channel)) - 1000000000000}"
+    elif channel.startswith("@"):
+        channel_link = f"https://t.me/{channel.replace('@', '')}"
+    else:
+        channel_link = f"https://t.me/{channel}"
+        
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📢 Join Channel", url=channel_link)],
         [InlineKeyboardButton(text="🔄 Verify Membership", callback_data="verify_sub")]
@@ -78,12 +85,19 @@ async def start_handler(message: Message):
 async def verify_sub_callback(callback: CallbackQuery):
     user_id = callback.from_user.id
     if await check_force_sub(callback.bot, user_id):
-        await callback.message.edit_text(
-            "✅ **Verification Successful!**\n\nYou can now use the bot. Send a keyword or click /search.",
-            parse_mode="Markdown"
-        )
+        try:
+            await callback.message.edit_text(
+                "✅ **Verification Successful!**\n\nYou can now use the bot. Send a keyword or click /search.",
+                parse_mode="Markdown"
+            )
+        except Exception:
+            await callback.message.answer(
+                "✅ **Verification Successful!**\n\nYou can now use the bot. Send a keyword or click /search.",
+                parse_mode="Markdown"
+            )
+        await callback.answer("Verified successfully!")
     else:
-        await callback.answer("❌ You have not joined the channel yet!", show_alert=True)
+        await callback.answer("❌ You have not joined the channel yet! Please join first.", show_alert=True)
 
 async def stats_handler(message: Message):
     if message.from_user.id not in ADMIN_IDS:
@@ -228,11 +242,15 @@ async def callback_file_handler(callback: CallbackQuery):
         file_unique_id = data[len("get_"):]
         file_record = await db.get_file_by_id(file_unique_id)
         if file_record:
-            await callback.message.answer_document(
-                document=file_record["file_id"],
-                caption=f"📂 {file_record['file_name']}\n🤖 Provided by Pro Search Bot"
-            )
-            await callback.answer("File sent successfully!")
+            try:
+                await callback.message.answer_document(
+                    document=file_record["file_id"],
+                    caption=f"📂 {file_record['file_name']}\n🤖 Provided by Pro Search Bot"
+                )
+                await callback.answer("File sent successfully!")
+            except Exception as e:
+                logger.error(f"Error sending file: {e}")
+                await callback.answer("Failed to send file. It might be expired or invalid.", show_alert=True)
         else:
             await callback.answer("File not found in database or expired.", show_alert=True)
 
