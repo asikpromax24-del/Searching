@@ -1,0 +1,13 @@
+# wrangler.toml
+name = "telegram-forward"          # Workers‑এর ইউনিক নাম
+main = "src/index.ts"
+compatibility_date = "2024-06-01"
+
+# ---------- Environment variables (will be stored as secrets) ----------
+[vars]
+# এখানে কোনো ডিফল্ট মান দেয়া যাবে না।
+# সিক্রেট যোগ করতে:  wrangler secret put BOT_TOKEN_ENV
+
+# ---------- Production settings ----------
+[env.production]
+workers_dev = false               # true  করলে workers.dev‑এ যাবে, false  করলে আপনার কাস্টম ডোমেইনে
