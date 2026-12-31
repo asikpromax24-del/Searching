@@ -1,0 +1,8 @@
+name = "telegram-forward"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# Bot token secret যোগ করতে রান করুন:
+# npx wrangler secret put BOT_TOKEN_ENV
+# অথবা Cloudflare Dashboard -> Settings -> Runtime variables and secrets -> Add Secret: BOT_TOKEN_ENV
